@@ -1096,6 +1096,56 @@ RSpec.describe Git::Repository::ObjectOperations do
       end
     end
 
+    context 'with a destination that has a .. directly after a symlink' do
+      let(:tmp_dir) { Dir.mktmpdir('archive_unit') }
+      let(:link) { File.join(tmp_dir, 'link') }
+      let(:real_parent) { File.join(tmp_dir, 'real') }
+      let(:link_target) { File.join(real_parent, 'nested') }
+      let(:dest) { File.join(link, '..', 'out.zip') }
+
+      # The link is a directory that File.symlink? reports as a symlink, because a
+      # unit spec must also run where a real symlink cannot be created.
+      before do
+        FileUtils.mkdir_p([link, link_target])
+        allow(Gem).to receive(:win_platform?).and_return(false)
+        allow(File).to receive(:symlink?).and_call_original
+        allow(File).to receive(:symlink?).with(link).and_return(true)
+      end
+
+      after { FileUtils.rm_rf(tmp_dir) }
+
+      context 'when the symlink points at a directory' do
+        before do
+          allow(File).to receive(:realpath).and_call_original
+          allow(File).to receive(:realpath).with(link).and_return(link_target)
+        end
+
+        it 'stages the archive in the real parent directory of the destination' do
+          expect(Tempfile).to receive(:create).with('archive', real_parent).and_call_original
+          described_instance.archive('HEAD', dest)
+        end
+      end
+
+      context 'when the symlink cannot be followed' do
+        before do
+          allow(File).to receive(:realpath).and_call_original
+          allow(File).to receive(:realpath).with(link).and_raise(Errno::ENOENT, link)
+        end
+
+        it 'raises Git::Error with the system error as cause' do
+          expect { described_instance.archive('HEAD', dest) }
+            .to raise_error(Git::Error, /Failed to write the archive.*link/) do |error|
+              expect(error.cause).to be_a(Errno::ENOENT)
+            end
+        end
+
+        it 'creates no staging file' do
+          expect(Tempfile).not_to receive(:create)
+          expect { described_instance.archive('HEAD', dest) }.to raise_error(Git::Error)
+        end
+      end
+    end
+
     context 'when creating the staging temp file raises before assignment' do
       before do
         allow(Tempfile).to receive(:create).with('archive', anything)
