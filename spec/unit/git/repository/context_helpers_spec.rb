@@ -309,7 +309,7 @@ RSpec.describe Git::Repository::ContextHelpers do
         # when the process working directory has been removed. Other callers
         # (Dir.mktmpdir, the temp-dir cleanup) must still expand normally.
         allow(File).to receive(:expand_path).and_call_original
-        allow(File).to receive(:expand_path).with('relative/index').and_raise(Errno::ENOENT, 'getcwd')
+        allow(File).to receive(:expand_path).with('relative/index', nil).and_raise(Errno::ENOENT, 'getcwd')
       end
 
       it 'raises Git::Error with the system error as cause' do
@@ -468,12 +468,30 @@ RSpec.describe Git::Repository::ContextHelpers do
         before do
           # File.expand_path consults Dir.pwd for a relative path, so it fails
           # when the process working directory has been removed.
-          allow(File).to receive(:expand_path).with('relative/dir').and_raise(Errno::ENOENT, 'getcwd')
+          allow(File).to receive(:expand_path).with('relative/dir', nil).and_raise(Errno::ENOENT, 'getcwd')
         end
 
         it 'raises Git::Error with the system error as cause' do
           expect { described_instance.set_working('relative/dir', must_exist: false) }
             .to raise_error(Git::Error, /Failed to expand the path/) do |error|
+              expect(error.cause).to be_a(Errno::ENOENT)
+            end
+        end
+      end
+
+      context 'when a .. in the path comes directly after a symlink that cannot be followed' do
+        let(:link) { File.expand_path('/other/link') }
+
+        before do
+          allow(Gem).to receive(:win_platform?).and_return(false)
+          allow(File).to receive(:symlink?).and_call_original
+          allow(File).to receive(:symlink?).with(link).and_return(true)
+          allow(File).to receive(:realpath).with(link).and_raise(Errno::ENOENT, link)
+        end
+
+        it 'raises ArgumentError with the system error as cause' do
+          expect { described_instance.set_working('/other/link/../dir', must_exist: false) }
+            .to raise_error(ArgumentError, /Failed to expand the path/) do |error|
               expect(error.cause).to be_a(Errno::ENOENT)
             end
         end

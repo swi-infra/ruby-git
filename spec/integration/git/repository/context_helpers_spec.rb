@@ -17,6 +17,11 @@ require 'git/repository/context_helpers'
 # #set_index, and #set_working are pure path/context manipulations with no
 # git-command delegation of their own; the unit specs cover them, and the temp
 # variants above cover the derived repository they share.
+#
+# #with_working and #with_index are exercised here for one path only: a `..`
+# directly after a symlink, which the unit specs stub and only a real symlink
+# can confirm. #set_working and #set_index expand their path with the same
+# private helper.
 
 RSpec.describe Git::Repository::ContextHelpers, :integration do
   include_context 'in an empty repository'
@@ -145,6 +150,43 @@ RSpec.describe Git::Repository::ContextHelpers, :integration do
       environment_before = ENV.to_h
       expect { escaped.untracked_files }.to raise_error(Git::Error)
       expect(ENV.to_h).to eq(environment_before)
+    end
+  end
+
+  describe '#with_working' do
+    context 'when a .. in the path comes directly after a symlink', unless: Gem.win_platform? do
+      include_context 'in a directory tree with a symlink'
+
+      before { FileUtils.mkdir_p(File.join(real_parent, 'other')) }
+
+      it 'binds the yielded repository to the directory beside the target of the link' do
+        yielded_dir = nil
+        described_instance.with_working(File.join(link, '..', 'other')) { |other| yielded_dir = other.dir }
+        expect(yielded_dir).to eq(Pathname.new(File.join(real_parent, 'other')))
+      end
+    end
+  end
+
+  describe '#with_index' do
+    context 'when a .. in the path comes directly after a symlink', unless: Gem.win_platform? do
+      include_context 'in a directory tree with a symlink'
+
+      it 'binds the yielded repository to the index beside the target of the link' do
+        yielded_index = nil
+        described_instance.with_index(File.join(link, '..', 'index')) { |other| yielded_index = other.index }
+        expect(yielded_index).to eq(Pathname.new(File.join(real_parent, 'index')))
+      end
+
+      context 'when the symlink is dangling' do
+        before { File.symlink(File.join(tree_root, 'gone'), File.join(link_parent, 'broken')) }
+
+        it 'raises ArgumentError with the system error as cause' do
+          expect { described_instance.with_index(File.join(link_parent, 'broken', '..', 'index')) { |other| other } }
+            .to raise_error(ArgumentError, /Failed to expand the path.*broken/) do |error|
+              expect(error.cause).to be_a(Errno::ENOENT)
+            end
+        end
+      end
     end
   end
 end
