@@ -457,6 +457,25 @@ Integration tests should only cover:
   **Every command must have at least one error handling test.** Even commands with
   non-default `allow_exit_status` ranges can be forced to fail (e.g., by removing
   `.git` to trigger exit code 128).
+- How git reads the arguments: one example for a belief about what git takes the
+  command's arguments to mean. A unit spec asserts the arguments the command passes, and
+  cannot show how git reads them. Add the example when a bug came from the belief being
+  wrong, or when the command's `arguments` block uses one of these forms:
+  - An option with an optional value that is passed as a separate argument: a
+    `flag_or_value_option` without `inline: true`, such as `--contains`. Git reads the
+    argument after the bare flag as the value, so
+    `git branch --list --contains -- <pattern>` fails although a unit spec for those
+    arguments passes.
+  - An operand that git passes to another git command, or parses a second time, and
+    that does not declare `reject_option_like: true`. The `--` the command emits does
+    not reach the second parse, so the example shows that git reads a value that starts
+    with `-` as an operand.
+  - Arguments whose meaning depends on their position: operands on both sides of `--`,
+    or an `end_of_options` with a terminator other than `--`.
+
+  The example asserts a value the test controls and names the belief in its
+  description. One added for a bug fails without the fix. Write one example per belief,
+  not one per option or input that depends on it.
 
 **Do not** write integration tests that assert on git's output format (e.g., matching
 specific line patterns, status letters, or header syntax). The command's job is to
@@ -473,8 +492,9 @@ unit test.
 
 Integration tests must be organized into two `context` blocks under `#call`:
 
-- `context 'when the command succeeds'` — the smoke test and one example per success
-  exit code. Option-by-option cases belong in the unit spec.
+- `context 'when the command succeeds'` — the smoke test, one example per success
+  exit code, and any example for how git reads the arguments. Option-by-option cases
+  belong in the unit spec.
 - `context 'when the command fails'` — error handling tests (`FailedError`)
 
 This grouping provides a consistent structure across all command specs and makes it
